@@ -40,7 +40,7 @@ extension MachOFile {
         if let fullCache = cache._cachedFullCache {
             return fullCache.cache(for: address)
         }
-        return try? cache.locateValue({ $0.fileOffset(of: address) })?.cache
+        return (try? cache.locateValue { $0.fileOffset(of: address) })?.cache
     }
 
     /// Convert an address that is not slided into the actual cache it contains and the file offset in it.
@@ -199,7 +199,7 @@ extension MachOFile {
             if let fullCache = cache._cachedFullCache {
                 return fullCache.relativeMethodSelectorBaseAddressOffset
             }
-            return try? cache.locateValue(\.relativeMethodSelectorBaseAddressOffset)?.value
+            return (try? cache.locateValue(\.relativeMethodSelectorBaseAddressOffset))?.value
         }
 
         return nil
