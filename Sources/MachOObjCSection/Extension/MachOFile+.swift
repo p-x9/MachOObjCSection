@@ -21,7 +21,13 @@ extension MachOFile {
         FileHandleHolder.shared.fileHandle(
             for: fileHandleIdentity,
             initialize: {
-                try! .open(url: url, isWritable: false)
+                if let url {
+                    return try! .open(url: url, isWritable: false)
+                }
+                guard let backingData else {
+                    preconditionFailure("A Data-backed MachOFile must provide its backing data")
+                }
+                return try! File(data: backingData, isWritable: false)
             }
         )
     }
