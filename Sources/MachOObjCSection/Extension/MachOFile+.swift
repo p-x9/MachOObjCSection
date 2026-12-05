@@ -176,12 +176,21 @@ extension MachOFile {
             )
         }
 
+        // For ordinary Mach-O files, MachOKit returns the rebase target as an
+        // offset from the preferred load address (VM offset), not as an address.
+        // VM offsets can differ from file offsets, so convert it to an
+        // unslid address before mapping it to a file offset.
         if let resolved = resolveOptionalRebase(
             at: offset
         ) {
+            let address = if isLoadedFromDyldCache {
+                resolved // already an unslid address
+            } else {
+                (preferredLoadAddress ?? 0) + resolved
+            }
             return .init(
-                address: resolved,
-                offset: fileOffset(of: resolved)!
+                address: address,
+                offset: fileOffset(of: address)!
             )
         }
 

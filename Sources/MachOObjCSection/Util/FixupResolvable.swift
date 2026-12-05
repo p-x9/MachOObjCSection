@@ -15,7 +15,17 @@ public struct UnresolvedValue {
 }
 
 public struct ResolvedValue {
+    /// Unslid address of the pointer target.
+    ///
+    /// If the pointer cannot be resolved as a rebase, this is the raw value
+    /// stored in the image.
     public var address: UInt64
+
+    /// Position of the pointer target.
+    ///
+    /// The origin depends on where the Mach-O comes from.
+    /// - Mach-O file: file offset from the start of the Mach-O header.
+    /// - Mach-O in a dyld cache file: offset in the address space from the start (header) of the main cache.
     public var offset: UInt64
 }
 
