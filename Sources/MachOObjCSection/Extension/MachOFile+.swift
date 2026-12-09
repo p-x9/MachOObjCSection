@@ -271,3 +271,78 @@ extension MachOFile {
         return nil
     }
 }
+
+// MARK: - relative offset
+extension MachOFile {
+    /// Returns the position reached by moving `vmOffset` bytes in the VM
+    /// address space from `fileOffset`.
+    ///
+    /// Relative offsets in Objective-C metadata are measured in the VM
+    /// address space. In a Mach-O file, a segment's file offset can differ
+    /// from its VM offset, so the displacement cannot be added to a file
+    /// offset directly.
+    /// - Parameters:
+    ///   - fileOffset: Position of the base.
+    ///     - Mach-O file: file offset from the start of the Mach-O header.
+    ///     - Mach-O in a dyld cache file: offset from the start of the main cache.
+    ///   - vmOffset: Signed distance from the base in the VM address space.
+    /// - Returns: Position of the target, in the same convention as `fileOffset`.
+    func fileOffset(
+        from fileOffset: UInt64,
+        addingVMOffset vmOffset: Int64
+    ) -> UInt64? {
+        // Offsets in a dyld cache are already in the VM address space.
+        if isLoadedFromDyldCache {
+            return Self.advance(fileOffset, by: vmOffset)
+        }
+        if is64Bit {
+            return _fileOffset(from: fileOffset, addingVMOffset: vmOffset, in: segments64)
+        } else {
+            return _fileOffset(from: fileOffset, addingVMOffset: vmOffset, in: segments32)
+        }
+    }
+
+    private func _fileOffset<Segments: Sequence>(
+        from fileOffset: UInt64,
+        addingVMOffset vmOffset: Int64,
+        in segments: Segments
+    ) -> UInt64? where Segments.Element: SegmentCommandProtocol {
+        // Find the segment that contains the base by its file offset, then
+        // the segment that contains the target by its address, in one pass.
+        // The target is usually in the same segment as the base or in a later one.
+        var target: UInt64? // unslid address of the target
+        for segment in segments {
+            let vmaddr = UInt64(segment.virtualMemoryAddress)
+            if target == nil {
+                let start = UInt64(segment.fileOffset)
+                guard segment.fileSize > 0,
+                      start <= fileOffset,
+                      fileOffset - start < UInt64(segment.fileSize) else {
+                    continue
+                }
+                guard let address = Self.advance(
+                    vmaddr + (fileOffset - start),
+                    by: vmOffset
+                ) else {
+                    return nil
+                }
+                target = address
+            }
+            if let target,
+               vmaddr <= target,
+               target - vmaddr < UInt64(segment.virtualMemorySize) {
+                return target - vmaddr + UInt64(segment.fileOffset)
+            }
+        }
+        // The target is in an earlier segment, or in none.
+        guard let target else { return nil }
+        return self.fileOffset(of: target)
+    }
+
+    private static func advance(_ value: UInt64, by offset: Int64) -> UInt64? {
+        guard let value = Int64(exactly: value) else { return nil }
+        let (result, overflow) = value.addingReportingOverflow(offset)
+        guard !overflow, result >= 0 else { return nil }
+        return UInt64(result)
+    }
+}

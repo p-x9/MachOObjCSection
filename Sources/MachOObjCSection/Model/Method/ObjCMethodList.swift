@@ -352,28 +352,50 @@ extension ObjCMethodList {
         entryOffset: UInt64,
         fileOffset: UInt64
     ) -> ObjCMethod {
-        let namePointerOffset = resolvedOffset(
-            base: fileOffset,
-            relative: relativeIndirect.name.offset
-        ) ?? 0
+        // Relative offsets are measured in the VM address space, but in a
+        // Mach-O file, a segment's file offset can differ from its VM offset.
+        // Convert each relative offset into the displacement between the
+        // positions of the field and its target, and apply that instead.
+        func displacement<Offset: BinaryInteger>(
+            _ relative: Offset,
+            fieldOffset: UInt64
+        ) -> Int64? {
+            let field = entryOffset + fieldOffset
+            guard let relative = Int64(exactly: relative),
+                  let target = machO.fileOffset(from: field, addingVMOffset: relative),
+                  let target = Int64(exactly: target),
+                  let field = Int64(exactly: field) else {
+                return nil
+            }
+            return target - field
+        }
+
+        let namePointerOffset = displacement(
+            relativeIndirect.name.offset,
+            fieldOffset: 0
+        ).flatMap {
+            resolvedOffset(base: fileOffset, relative: $0)
+        } ?? 0
         let nameAddress: UInt64 = (try? fileHandle.read(
             offset: numericCast(namePointerOffset),
             as: UInt64.self
         )) ?? 0
-        let types = resolvedOffset(
-            base: fileOffset,
-            relative: relativeIndirect.types.offset,
-            adjustment: 4
-        ) ?? 0
+        let types = displacement(
+            relativeIndirect.types.offset,
+            fieldOffset: 4
+        ).flatMap {
+            resolvedOffset(base: fileOffset, relative: $0, adjustment: 4)
+        } ?? 0
 
         let imp: UInt64 = if relativeIndirect.imp.isNull {
             0
         } else {
-            resolvedOffset(
-                base: entryOffset,
-                relative: relativeIndirect.imp.offset,
-                adjustment: 8
-            ) ?? 0
+            displacement(
+                relativeIndirect.imp.offset,
+                fieldOffset: 8
+            ).flatMap {
+                resolvedOffset(base: entryOffset, relative: $0, adjustment: 8)
+            } ?? 0
         }
 
         return ObjCMethod(
