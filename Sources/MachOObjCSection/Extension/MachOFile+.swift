@@ -176,18 +176,7 @@ extension MachOFile {
             )
         }
 
-        // For ordinary Mach-O files, MachOKit returns the rebase target as an
-        // offset from the preferred load address (VM offset), not as an address.
-        // VM offsets can differ from file offsets, so convert it to an
-        // unslid address before mapping it to a file offset.
-        if let resolved = resolveOptionalRebase(
-            at: offset
-        ) {
-            let address = if isLoadedFromDyldCache {
-                resolved // already an unslid address
-            } else {
-                (preferredLoadAddress ?? 0) + resolved
-            }
+        if let address = resolveRebaseAddress(at: offset) {
             return .init(
                 address: address,
                 offset: fileOffset(of: address)!
@@ -198,6 +187,41 @@ extension MachOFile {
             address: unresolvedValue.value,
             offset: fileOffset(of: unresolvedValue.value)!
         )
+    }
+
+    /// Returns the unslid address that a pointer stored in the image refers to.
+    ///
+    /// With chained fixups, a pointer field holds an encoded fixup rather
+    /// than an address, so it is resolved as a rebase at its position.
+    /// Values that are not rebases are returned as they are.
+    ///
+    /// For images in a dyld cache, the stored value is returned as it is.
+    /// - Parameter unresolvedValue: position (file offset) and raw pointer value stored in the image
+    func rebaseTargetAddress(
+        of unresolvedValue: UnresolvedValue
+    ) -> UInt64 {
+        guard cache == nil,
+              let address = resolveRebaseAddress(
+                at: numericCast(unresolvedValue.fieldOffset)
+              ) else {
+            return unresolvedValue.value
+        }
+        return address
+    }
+
+    /// Resolves a rebase with MachOKit and returns its target as an unslid address.
+    private func resolveRebaseAddress(at offset: UInt64) -> UInt64? {
+        guard let resolved = resolveOptionalRebase(at: offset) else {
+            return nil
+        }
+        // For ordinary Mach-O files, MachOKit returns the rebase target as an
+        // offset from the preferred load address (VM offset), not as an address.
+        // VM offsets can differ from file offsets, so convert it to an
+        // unslid address before mapping it to a file offset.
+        if isLoadedFromDyldCache {
+            return resolved // already an unslid address
+        }
+        return (preferredLoadAddress ?? 0) + resolved
     }
 }
 

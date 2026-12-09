@@ -300,20 +300,32 @@ extension ObjCMethodList {
         in machO: MachOFile,
         entryOffset: Int
     ) -> ObjCMethod {
+        func address<Value: BinaryInteger>(
+            _ value: Value,
+            field: PartialKeyPath<ObjCMethod.Pointer64>
+        ) -> UInt64 {
+            machO.rebaseTargetAddress(
+                of: .init(
+                    fieldOffset: entryOffset + MemoryLayout<ObjCMethod.Pointer64>.offset(of: field)!,
+                    value: numericCast(value)
+                )
+            )
+        }
+
         let imp: UInt64 = if let cache = machO.cache, pointer.imp > 0 {
             numericCast(pointer.imp) - cache.mainCacheHeader.sharedRegionStart
         } else {
-            machO.fileOffset(of: numericCast(pointer.imp)) ?? 0
+            machO.fileOffset(of: address(pointer.imp, field: \.imp)) ?? 0
         }
 
         return ObjCMethod(
             name: resolveString(
                 in: machO,
-                forAddress: pointer.name
+                forAddress: address(pointer.name, field: \.name)
             ),
             types: resolveString(
                 in: machO,
-                forAddress: pointer.types
+                forAddress: address(pointer.types, field: \.types)
             ),
             imp: imp,
             offset: entryOffset
@@ -325,20 +337,32 @@ extension ObjCMethodList {
         in machO: MachOFile,
         entryOffset: Int
     ) -> ObjCMethod {
+        func address<Value: BinaryInteger>(
+            _ value: Value,
+            field: PartialKeyPath<ObjCMethod.Pointer32>
+        ) -> UInt64 {
+            machO.rebaseTargetAddress(
+                of: .init(
+                    fieldOffset: entryOffset + MemoryLayout<ObjCMethod.Pointer32>.offset(of: field)!,
+                    value: numericCast(value)
+                )
+            )
+        }
+
         let imp: UInt64 = if let cache = machO.cache, pointer.imp > 0 {
             numericCast(pointer.imp) - cache.mainCacheHeader.sharedRegionStart
         } else {
-            machO.fileOffset(of: numericCast(pointer.imp)) ?? 0
+            machO.fileOffset(of: address(pointer.imp, field: \.imp)) ?? 0
         }
 
         return ObjCMethod(
             name: resolveString(
                 in: machO,
-                forAddress: numericCast(pointer.name)
+                forAddress: address(pointer.name, field: \.name)
             ),
             types: resolveString(
                 in: machO,
-                forAddress: numericCast(pointer.types)
+                forAddress: address(pointer.types, field: \.types)
             ),
             imp: imp,
             offset: entryOffset
@@ -370,16 +394,32 @@ extension ObjCMethodList {
             return target - field
         }
 
-        let namePointerOffset = displacement(
+        let nameDisplacement = displacement(
             relativeIndirect.name.offset,
             fieldOffset: 0
-        ).flatMap {
+        )
+        let namePointerOffset = nameDisplacement.flatMap {
             resolvedOffset(base: fileOffset, relative: $0)
         } ?? 0
-        let nameAddress: UInt64 = (try? fileHandle.read(
-            offset: numericCast(namePointerOffset),
-            as: UInt64.self
-        )) ?? 0
+        let rawNameAddress: UInt64 = if machO.is64Bit {
+            (try? fileHandle.read(
+                offset: numericCast(namePointerOffset),
+                as: UInt64.self
+            )) ?? 0
+        } else {
+            numericCast((try? fileHandle.read(
+                offset: numericCast(namePointerOffset),
+                as: UInt32.self
+            )) ?? 0)
+        }
+        // The selector reference may hold a chained fixup rather than an address.
+        let nameAddress = nameDisplacement.flatMap {
+            resolvedOffset(base: entryOffset, relative: $0)
+        }.map {
+            machO.rebaseTargetAddress(
+                of: .init(fieldOffset: numericCast($0), value: rawNameAddress)
+            )
+        } ?? rawNameAddress
         let types = displacement(
             relativeIndirect.types.offset,
             fieldOffset: 4
