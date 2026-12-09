@@ -272,7 +272,8 @@ extension ObjCProtocolProtocol {
         }
 
         // `_extendedMethodTypes` points to an array of string pointers.
-        // Its first element may hold a chained fixup rather than an address.
+        // Its first element may hold a chained fixup (or, in a dyld cache,
+        // a value encoded by its slide info) rather than an address.
         let rawValue: UInt64
         if machO.is64Bit {
             rawValue = try! fileHandle.read(
@@ -284,10 +285,11 @@ extension ObjCProtocolProtocol {
             )
             rawValue = numericCast(value)
         }
-        let address = machO.rebaseTargetAddress(
-            of: .init(fieldOffset: numericCast(resolved.offset), value: rawValue)
+        guard rawValue != 0 else { return nil }
+        let element = machO.resolveRebase(
+            .init(fieldOffset: numericCast(resolved.offset), value: rawValue)
         )
-        guard let (fileHandle, fileOffset) = machO.fileHandleAndOffset(forAddress: address) else {
+        guard let (fileHandle, fileOffset) = machO.fileHandleAndOffset(forResolvedValue: element) else {
             return nil
         }
 
