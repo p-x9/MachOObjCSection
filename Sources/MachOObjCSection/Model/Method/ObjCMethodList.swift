@@ -300,22 +300,31 @@ extension ObjCMethodList {
         in machO: MachOFile,
         entryOffset: Int
     ) -> ObjCMethod {
-        let imp: UInt64 = if let cache = machO.cache, pointer.imp > 0 {
-            numericCast(pointer.imp) - cache.mainCacheHeader.sharedRegionStart
-        } else {
-            machO.fileOffset(of: numericCast(pointer.imp)) ?? 0
+        // Each field may hold a chained fixup (or, in a dyld cache, a value
+        // encoded by its slide info) rather than an address.
+        func resolve<Value: BinaryInteger>(
+            _ value: Value,
+            field: PartialKeyPath<ObjCMethod.Pointer64>
+        ) -> ResolvedValue? {
+            guard value != 0 else { return nil }
+            return machO.resolveRebase(
+                .init(
+                    fieldOffset: entryOffset + MemoryLayout<ObjCMethod.Pointer64>.offset(of: field)!,
+                    value: numericCast(value)
+                )
+            )
         }
 
         return ObjCMethod(
             name: resolveString(
                 in: machO,
-                forAddress: pointer.name
+                for: resolve(pointer.name, field: \.name)
             ),
             types: resolveString(
                 in: machO,
-                forAddress: pointer.types
+                for: resolve(pointer.types, field: \.types)
             ),
-            imp: imp,
+            imp: resolve(pointer.imp, field: \.imp)?.offset ?? 0,
             offset: entryOffset
         )
     }
@@ -325,22 +334,31 @@ extension ObjCMethodList {
         in machO: MachOFile,
         entryOffset: Int
     ) -> ObjCMethod {
-        let imp: UInt64 = if let cache = machO.cache, pointer.imp > 0 {
-            numericCast(pointer.imp) - cache.mainCacheHeader.sharedRegionStart
-        } else {
-            machO.fileOffset(of: numericCast(pointer.imp)) ?? 0
+        // Each field may hold a chained fixup (or, in a dyld cache, a value
+        // encoded by its slide info) rather than an address.
+        func resolve<Value: BinaryInteger>(
+            _ value: Value,
+            field: PartialKeyPath<ObjCMethod.Pointer32>
+        ) -> ResolvedValue? {
+            guard value != 0 else { return nil }
+            return machO.resolveRebase(
+                .init(
+                    fieldOffset: entryOffset + MemoryLayout<ObjCMethod.Pointer32>.offset(of: field)!,
+                    value: numericCast(value)
+                )
+            )
         }
 
         return ObjCMethod(
             name: resolveString(
                 in: machO,
-                forAddress: numericCast(pointer.name)
+                for: resolve(pointer.name, field: \.name)
             ),
             types: resolveString(
                 in: machO,
-                forAddress: numericCast(pointer.types)
+                for: resolve(pointer.types, field: \.types)
             ),
-            imp: imp,
+            imp: resolve(pointer.imp, field: \.imp)?.offset ?? 0,
             offset: entryOffset
         )
     }
@@ -370,16 +388,35 @@ extension ObjCMethodList {
             return target - field
         }
 
-        let namePointerOffset = displacement(
+        let nameDisplacement = displacement(
             relativeIndirect.name.offset,
             fieldOffset: 0
-        ).flatMap {
+        )
+        let namePointerOffset = nameDisplacement.flatMap {
             resolvedOffset(base: fileOffset, relative: $0)
         } ?? 0
-        let nameAddress: UInt64 = (try? fileHandle.read(
-            offset: numericCast(namePointerOffset),
-            as: UInt64.self
-        )) ?? 0
+        let rawNameAddress: UInt64 = if machO.is64Bit {
+            (try? fileHandle.read(
+                offset: numericCast(namePointerOffset),
+                as: UInt64.self
+            )) ?? 0
+        } else {
+            numericCast((try? fileHandle.read(
+                offset: numericCast(namePointerOffset),
+                as: UInt32.self
+            )) ?? 0)
+        }
+        // The selector reference may hold a chained fixup rather than an address.
+        let name: ResolvedValue? = if rawNameAddress != 0,
+           let selectorRefOffset = nameDisplacement.flatMap({
+               resolvedOffset(base: entryOffset, relative: $0)
+           }) {
+            machO.resolveRebase(
+                .init(fieldOffset: numericCast(selectorRefOffset), value: rawNameAddress)
+            )
+        } else {
+            nil
+        }
         let types = displacement(
             relativeIndirect.types.offset,
             fieldOffset: 4
@@ -401,7 +438,7 @@ extension ObjCMethodList {
         return ObjCMethod(
             name: resolveString(
                 in: machO,
-                forAddress: nameAddress
+                for: name
             ),
             types: fileHandle.readString(
                 offset: numericCast(types)
@@ -486,9 +523,10 @@ extension ObjCMethodList {
 
     private func resolveString(
         in machO: MachOFile,
-        forAddress address: UInt64
+        for resolved: ResolvedValue?
     ) -> String {
-        guard let (fileHandle, fileOffset) = machO.fileHandleAndOffset(forAddress: address) else {
+        guard let resolved,
+              let (fileHandle, fileOffset) = machO.fileHandleAndOffset(forResolvedValue: resolved) else {
             return ""
         }
         return fileHandle.readString(offset: fileOffset) ?? ""

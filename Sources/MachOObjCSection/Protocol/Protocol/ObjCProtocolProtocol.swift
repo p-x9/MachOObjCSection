@@ -271,30 +271,31 @@ extension ObjCProtocolProtocol {
             return nil
         }
 
+        // `_extendedMethodTypes` points to an array of string pointers.
+        // Its first element may hold a chained fixup (or, in a dyld cache,
+        // a value encoded by its slide info) rather than an address.
+        let rawValue: UInt64
         if machO.is64Bit {
-            let address: UInt64 = try! fileHandle.read(
+            rawValue = try! fileHandle.read(
                 offset: numericCast(fileOffset)
-            )
-            guard let (fileHandle, fileOffset) = machO.fileHandleAndOffset(forAddress: address) else {
-                return nil
-            }
-
-            return fileHandle.readString(
-                offset: fileOffset
             )
         } else {
-            let _address: UInt32 = try! fileHandle.read(
+            let value: UInt32 = try! fileHandle.read(
                 offset: numericCast(fileOffset)
             )
-            let address: UInt64 = numericCast(_address)
-            guard let (fileHandle, fileOffset) = machO.fileHandleAndOffset(forAddress: address) else {
-                return nil
-            }
-
-            return fileHandle.readString(
-                offset: fileOffset
-            )
+            rawValue = numericCast(value)
         }
+        guard rawValue != 0 else { return nil }
+        let element = machO.resolveRebase(
+            .init(fieldOffset: numericCast(resolved.offset), value: rawValue)
+        )
+        guard let (fileHandle, fileOffset) = machO.fileHandleAndOffset(forResolvedValue: element) else {
+            return nil
+        }
+
+        return fileHandle.readString(
+            offset: fileOffset
+        )
     }
 
     public func demangledName(in machO: MachOFile) -> String? {
