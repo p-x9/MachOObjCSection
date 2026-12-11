@@ -5,8 +5,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/p-x9/MachOKit.git",
       "state" : {
-        "revision" : "7513ef032ce3c99bedfcfa3a4a35f985dc80a154",
-        "version" : "0.56.2"
+        "revision" : "36ac4c9687abf01cab350b2ac0de3bd95c5f85da",
+        "version" : "0.57.0"
       }
     },
     {
